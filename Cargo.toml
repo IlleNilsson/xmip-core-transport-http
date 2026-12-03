@@ -56,6 +56,14 @@ path = "tests/measured/main.rs"
 test = false
 required-features = ["test-support"]
 
+# A Message far larger than a chunk posted in bounded memory, one test in a
+# program of its own, its far end the crate's own (`fixture::sent`, which
+# only `test-support` compiles into what the program links; open problem 38).
+[[test]]
+name = "bounded"
+path = "tests/bounded.rs"
+required-features = ["test-support"]
+
 [dev-dependencies]
 # The test cluster's names, from its `cluster.xmip` (`configure::fixture`;
 # ADR-0056, amendment 2026-10-03): no test writes a cluster or node name.
@@ -104,11 +112,14 @@ declaration = []
 # stack it never opens; the technology's code, so the default with it.
 tls = ["default", "dep:tls", "transport/tls"]
 
-# The far end this crate's tests and its timing program both stand up
-# (`fixture::keeping`), written once and never in a production build
-# (doc/governance/rust-style.md section 5c); the technology's code, so the
-# default with it.
-test-support = ["default"]
+# The far ends this crate's tests and its timing program both stand up
+# (`fixture::keeping`), and the one a technology riding on HTTP sends a
+# Message far larger than a chunk to, digesting it as it comes, what the
+# process held counted (`fixture::drained` and `fixture::sent`, over the
+# capability's `made` and `xcore::held`), written once and never in a
+# production build (doc/governance/rust-style.md section 5c); the
+# technology's code, so the default with it.
+test-support = ["default", "transport/test-support", "xcore/test-support"]
 
 [lints]
 workspace = true

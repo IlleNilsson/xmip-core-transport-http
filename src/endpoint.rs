@@ -23,6 +23,13 @@
 //! riding on HTTP connected, handshook TLS and said `Connection: close`,
 //! and every HTTP/2 request opened a connection of its own, preface and
 //! settings included.
+//!
+//! **A body is written on as it is read** ([`Body`]): a request is framed
+//! by its body's length and the body written after its head a piece at a
+//! time — a Message from Xmip Storage through `transport::Outgoing`,
+//! opened from its start by every attempt — never gathered, and the bytes
+//! a request holds go the same way (open problem 38, 2026-12-02). Until
+//! then every technology riding on HTTP gathered its Message to send it.
 
 use std::io::{BufReader, Read, Write};
 use std::net::TcpStream;
@@ -32,12 +39,12 @@ use std::time::Duration;
 use xcore::{Clock, SystemClock};
 
 use net::Endpoint;
-use net::http::{Request, Response, Version};
+use net::http::{Request, Response, Streamed, Version};
 use net::http2::Client;
 use transport::error::Result;
 use transport::pool::{alive, quiet};
 use transport::socket;
-use transport::{Pool, Pooled};
+use transport::{Outgoing, Pool, Pooled};
 
 /// Anything a request can travel over: a plain socket, or one wrapped in
 /// TLS. Sendable, so a connection kept open between requests can be held
@@ -45,6 +52,34 @@ use transport::{Pool, Pooled};
 pub trait Connection: Read + Write + Send {}
 
 impl<S: Read + Write + Send> Connection for S {}
+
+/// A request's body as a connection writes it: its length, known before
+/// its first byte and written as the request's framing, and its bytes from
+/// their start, written on as often as an attempt asks — on a kept
+/// connection, and again on a new one where that one failed.
+pub trait Body {
+    /// Its length in bytes.
+    fn length(&self) -> u64;
+
+    /// Its bytes from their start, written on `sink` as they are read.
+    ///
+    /// # Errors
+    /// Where they could not be read, were not of their length, or `sink`
+    /// refused them, judged where it was met.
+    fn write_to(&self, sink: &mut dyn Write) -> Result<()>;
+}
+
+/// A Message as the runtime hands a send, or bytes held: read a piece at a
+/// time ([`Outgoing::write_to`]), never whole.
+impl Body for Outgoing<'_> {
+    fn length(&self) -> u64 {
+        Outgoing::length(self)
+    }
+
+    fn write_to(&self, sink: &mut dyn Write) -> Result<()> {
+        Outgoing::write_to(self, sink).map(drop)
+    }
+}
 
 /// Which versions of HTTP a connection is opened to speak.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -219,11 +254,31 @@ impl Connections {
         offer: Offer,
         request: &Request,
     ) -> Result<Response> {
+        let held = Outgoing::held(&request.body);
+        self.exchange_from(endpoint, timeout, offer, request, &held)
+    }
+
+    /// Send `request`'s head to `endpoint` as [`Connections::exchange`]
+    /// sends a request, its body `body` written on as it is read, its
+    /// length the request's framing — never `request.body` — and read its
+    /// answer. Each attempt writes `body` from its start.
+    ///
+    /// # Errors
+    /// As [`Connections::exchange`], and where `body` could not be read or
+    /// was not of its length.
+    pub fn exchange_from(
+        &self,
+        endpoint: &Endpoint,
+        timeout: Option<Duration>,
+        offer: Offer,
+        request: &Request,
+        body: &dyn Body,
+    ) -> Result<Response> {
         let key = (endpoint.secure(), endpoint.address(), offer);
         self.pool.exchange(
             &key,
             || kept(endpoint, (timeout, offer), &self.clock),
-            |kept| exchange_on(kept, request),
+            |kept| exchange_on(kept, request, body),
         )
     }
 
@@ -262,15 +317,17 @@ fn kept(
     Ok(Kept { speaking, socket })
 }
 
-/// `request` on `kept`, and its answer.
-fn exchange_on(kept: &mut Kept, request: &Request) -> Result<Response> {
+/// `request`'s head on `kept`, its body `body` from its start, and its
+/// answer.
+fn exchange_on(kept: &mut Kept, request: &Request, body: &dyn Body) -> Result<Response> {
+    let streamed = move || Streamed::new(body.length(), move |sink| body.write_to(sink));
     Ok(match &mut kept.speaking {
         Speaking::Http11 { connection, open } => {
-            let (answer, reusable) = net::http::exchange_kept(connection, request)?;
+            let (answer, reusable) = net::http::exchange_kept(connection, request, streamed())?;
             *open = reusable;
             answer
         }
-        Speaking::Http2(client) => client.send(request)?,
+        Speaking::Http2(client) => client.send_from(request, streamed())?,
     })
 }
 

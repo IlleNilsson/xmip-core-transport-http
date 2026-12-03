@@ -35,6 +35,28 @@ and Azure's Shared Access Signature and a Service Bus namespace's answers in
 They lived here from 2026-09-14 until the owner's ruling of 2026-09-22 moved
 them, on 2026-09-24.
 
+## A send streams its body
+
+A Send Location's `POST` writes the Message as it is read from Xmip Storage
+(`Transport::sending` says `Streamed`): its head goes first, framed by
+`Content-Length`, the Message's length, which the runtime knows before its
+first byte, and the body after it a piece at a time — on HTTP/1.1
+(`net::http::exchange_kept`) and in HTTP/2's `DATA` as the windows allow
+(`net::http2::Client::send_from`) — never gathered, so a send holds a few
+pieces of a Message whatever its size, and the runtime's byte budget for
+sends charges it six chunks (open problem 38; ADR-0018, amendment
+2026-12-02). `endpoint::Connections::exchange_from` is that send for every
+technology riding on HTTP, its body an `endpoint::Body`: a
+`transport::Outgoing`, read from its start by each attempt, so a kept
+connection that fails on reuse carries the request again on a new one;
+`Connections::exchange` is the same over the bytes a request holds, one
+code path. `fixture::drained` and `fixture::sent` are the far end a test
+sends a Message far larger than a chunk to and the count of what the
+process held meanwhile (`tests/bounded.rs`: 16 MiB posted, under a
+mebibyte held). Until 2026-12-02 the client wrote a request whole, its
+length counted from it, and this and every technology riding on HTTP
+gathered the Message to send it.
+
 ## HTTP/2 or HTTP/1.1, per connection
 
 Since 2026-09-25 the version is the connection's. `endpoint::open` offers

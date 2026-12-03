@@ -238,8 +238,8 @@ impl Transport for HttpTransport {
     }
 
     fn sending(&self) -> transport::Sending {
-        transport::Sending::Gathered(
-            "the HTTP client writes a request whole, its length counted from it",
+        transport::Sending::Streamed(
+            "the request's body is written as it is read, its Content-Length the Message's",
         )
     }
 
@@ -248,8 +248,7 @@ impl Transport for HttpTransport {
     /// Field string: a server that honors the header answers a repeated
     /// POST with the first one's outcome rather than acting twice.
     fn send_from(&self, target: &str, outgoing: transport::Outgoing<'_>) -> Result<()> {
-        let bytes: &[u8] = &outgoing.gather()?;
-        self.post(target, bytes, outgoing.key())
+        self.post(target, &outgoing)
     }
 
     /// The callers turned away at their own connection: a head past its
@@ -261,28 +260,27 @@ impl Transport for HttpTransport {
 
 #[cfg(feature = "default")]
 impl HttpTransport {
-    /// The one send: `bytes` posted to `target`, under `key` where there
-    /// is one.
-    fn post(&self, target: &str, bytes: &[u8], key: Option<&str>) -> Result<()> {
+    /// The one send: `outgoing` posted to `target` as it is read, never
+    /// gathered, under its key where it has one.
+    fn post(&self, target: &str, outgoing: &transport::Outgoing<'_>) -> Result<()> {
         let endpoint = Endpoint::parse(target)?;
         let mut request = Request::new("POST", endpoint.path())
             .header("Host", &endpoint.authority())
             .header("Content-Type", "application/octet-stream");
-        if let Some(key) = key {
+        if let Some(key) = outgoing.key() {
             request = request.header(IDEMPOTENCY_KEY, &idempotency_key(key));
         }
         if let Some(basic) = basic::basic(self.secret.as_ref(), target)? {
             request = request.header("Authorization", &basic);
         }
-        let request = request.body(bytes);
 
         // The connect is bounded as well as the reads. This was a bare
         // connect until 2026-09-21, which waits on the operating system's
         // schedule, and longer still on a machine out of ephemeral ports.
         let offer = Offer::agreed(self.h2c);
-        let answer = self
-            .connections
-            .exchange(&endpoint, self.timeout, offer, &request)?;
+        let answer =
+            self.connections
+                .exchange_from(&endpoint, self.timeout, offer, &request, outgoing)?;
 
         status::judge(
             "the server",
