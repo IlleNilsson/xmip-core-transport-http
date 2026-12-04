@@ -1,7 +1,7 @@
 # xmip-core-transport-http
 
 HTTP transport: one request body is one Stream, with a reply channel; HTTP/2 or HTTP/1.1 per connection; HTTPS behind the tls feature. A technology of
-[xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport), which
+[xmip-core-transport](https://github.com/xmip-io/xmip-core-transport), which
 owns the direction-neutral `Transport` trait this crate implements (ADR-0010).
 
 Lifted out of the capability crate on 2026-09-07, where it had lived as
@@ -9,37 +9,37 @@ Lifted out of the capability crate on 2026-09-07, where it had lived as
 the trait, the error vocabulary and the shared wire helpers; nothing in it names
 a protocol. The head a line-oriented protocol reads — lines, then a blank
 line — left it on 2026-09-25 for `net::head` in
-[xmip-core-library-net](https://github.com/IlleNilsson/xmip-core-library-net).
+[xmip-core-library-net](https://github.com/xmip-io/xmip-core-library-net).
 
 This crate holds what is the HTTP transport's own: the connection to an
 endpoint, HTTPS through
-[xmip-core-library-tls](https://github.com/IlleNilsson/xmip-core-library-tls),
+[xmip-core-library-tls](https://github.com/xmip-io/xmip-core-library-tls),
 a request taken off a connection and answered, and the judgment of a
 status, which the technologies riding on HTTP share
 (ADR-0044). The request and its answer — both halves, read by length,
 chunks or the end — the RFC 1123 date a header carries, and the URL a
 Location names are `net::http` and
 `net::Endpoint` in
-[xmip-core-library-net](https://github.com/IlleNilsson/xmip-core-library-net)
+[xmip-core-library-net](https://github.com/xmip-io/xmip-core-library-net)
 since 2026-09-25: one HTTP/1.1 codec, which the technologies riding on HTTP
 call directly. This crate carried a second one, a third writer to send a
 Stream and its own URL reader until then. Percent-encoding and the
 authority are URI's, not HTTP's, and are read and written in
-[xmip-core-library-net](https://github.com/IlleNilsson/xmip-core-library-net)
+[xmip-core-library-net](https://github.com/xmip-io/xmip-core-library-net)
 since 2026-09-24, where the identifiers and the form shape reach them too. What a vendor speaks
 over it is the vendor's: the AWS Query API and `x-amz-date` are in
-[xmip-core-transport-aws](https://github.com/IlleNilsson/xmip-core-transport-aws),
+[xmip-core-transport-aws](https://github.com/xmip-io/xmip-core-transport-aws),
 and a Service Bus namespace's answers in
-[xmip-core-transport-azure](https://github.com/IlleNilsson/xmip-core-transport-azure).
+[xmip-core-transport-azure](https://github.com/xmip-io/xmip-core-transport-azure).
 They lived here from 2026-09-14 until the owner's ruling of 2026-09-22 moved
 them, on 2026-09-24.
 
 What signs a request is its mechanism's module's — Signature Version 4
-[xmip-core-authenticate-aws-sigv4](https://github.com/IlleNilsson/xmip-core-authenticate-aws-sigv4),
+[xmip-core-authenticate-aws-sigv4](https://github.com/xmip-io/xmip-core-authenticate-aws-sigv4),
 Shared Key
-[xmip-core-authenticate-azure-shared-key](https://github.com/IlleNilsson/xmip-core-authenticate-azure-shared-key),
+[xmip-core-authenticate-azure-shared-key](https://github.com/xmip-io/xmip-core-authenticate-azure-shared-key),
 the Shared Access Signature
-[xmip-core-authenticate-azure-sas](https://github.com/IlleNilsson/xmip-core-authenticate-azure-sas)
+[xmip-core-authenticate-azure-sas](https://github.com/xmip-io/xmip-core-authenticate-azure-sas)
 — handed in by the build (ADR-0068, amendment 2026-12-04). `signed` is how
 every technology riding on HTTP reaches them, once:
 
@@ -201,7 +201,7 @@ service pushing to its subscriber.
 
 Since 2026-09-26 this transport carries the event capability's wire events
 (ADR-0065 clause 3). `event_wire::EventWire` implements
-[xmip-core-event](https://github.com/IlleNilsson/xmip-core-event)'s `Wire`,
+[xmip-core-event](https://github.com/xmip-io/xmip-core-event)'s `Wire`,
 and the HTTP protocol binding's rules are here, `event_wire::HttpEventRules`
 (ADR-0065, amendment 2026-11-14): `ce-` headers, matched without regard to
 case, each value percent-encoded where the binding says, through
@@ -245,7 +245,7 @@ What a Location of this technology is configured with is two `const`s in its `de
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.
 
 ## The address alone
 

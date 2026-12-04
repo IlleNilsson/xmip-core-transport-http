@@ -3,7 +3,7 @@ name = "xmip-core-transport-http"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-http"
+repository = "https://github.com/xmip-io/xmip-core-transport-http"
 description = "HTTP transport: one request body is one Stream, with a reply channel. HTTP/2 or HTTP/1.1 per connection, agreed by ALPN over TLS or known beforehand (h2c) where configured; a Receive Location serves either. HTTPS behind the tls feature. A xmip-core-transport technology."
 publish.workspace = true
 
