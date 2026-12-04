@@ -119,7 +119,7 @@ pub fn far_end(refusing: u32) -> (String, Receiver<Taken>) {
 pub fn wire(address: &str, h2c: bool) -> EventWire {
     let webhook = Webhook::new(&format!("http://{address}/hooks/xmip?source=node-n"))
         .expect("a URL")
-        .presenting_bearer(TOKEN);
+        .authorized(format!("Bearer {TOKEN}"));
     let webhook = if h2c { webhook.speaking_h2c() } else { webhook };
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     EventWire::new(&clock)

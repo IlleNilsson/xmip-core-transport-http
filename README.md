@@ -27,13 +27,36 @@ Stream and its own URL reader until then. Percent-encoding and the
 authority are URI's, not HTTP's, and are read and written in
 [xmip-core-library-net](https://github.com/IlleNilsson/xmip-core-library-net)
 since 2026-09-24, where the identifiers and the form shape reach them too. What a vendor speaks
-over it is the vendor's: Signature Version 4, the AWS Query API and
-`x-amz-date` are in
+over it is the vendor's: the AWS Query API and `x-amz-date` are in
 [xmip-core-transport-aws](https://github.com/IlleNilsson/xmip-core-transport-aws),
-and Azure's Shared Access Signature and a Service Bus namespace's answers in
+and a Service Bus namespace's answers in
 [xmip-core-transport-azure](https://github.com/IlleNilsson/xmip-core-transport-azure).
 They lived here from 2026-09-14 until the owner's ruling of 2026-09-22 moved
 them, on 2026-09-24.
+
+What signs a request is its mechanism's module's — Signature Version 4
+[xmip-core-authenticate-aws-sigv4](https://github.com/IlleNilsson/xmip-core-authenticate-aws-sigv4),
+Shared Key
+[xmip-core-authenticate-azure-shared-key](https://github.com/IlleNilsson/xmip-core-authenticate-azure-shared-key),
+the Shared Access Signature
+[xmip-core-authenticate-azure-sas](https://github.com/IlleNilsson/xmip-core-authenticate-azure-sas)
+— handed in by the build (ADR-0068, amendment 2026-12-04). `signed` is how
+every technology riding on HTTP reaches them, once:
+
+- **A Send Location** signs each request by `signed::Signer`: the request as
+  `net::http::signing` writes it, under its scope, goes to the presenter of
+  the identity it is handed, and what the presenter says goes in
+  `Authorization`. A Location handed none sends unsigned.
+- **A far end** hands the request it took, written the same way, to the
+  `authenticate::admit::Admit` it is handed, by the mechanism its
+  `Authorization` scheme names (`signed::admitted`), and serves only what is
+  admitted.
+- **The tests** of a technology riding on HTTP sign by the transport
+  capability's stand-in presenter and admit by `fixture::admitting`, its far
+  end; the signatures are tested in their modules.
+
+Until 2026-12-04 Signature Version 4 was `xmip-core-transport-aws`'s, and
+Shared Key and the Shared Access Signature `xmip-core-transport-azure`'s.
 
 ## A send streams its body
 
@@ -226,4 +249,4 @@ The included workflow is manual-only and calls the versioned shared workflow at
 
 ## The address alone
 
-A Location is entered by its address (ADR-0064, amendment 2026-10-28): `http://` or `https://`, the scheme choosing this technology. A Send Location posts to the URL; `https://` brings TLS. A Receive Location listens at the address's authority, port 80 where it names none; `https://` would listen in TLS, which an HTTP receive does not terminate yet, so it is refused as it binds, in words naming the `http://` address to enter instead. `server::listen` is that rule for every technology riding on HTTP — AS2, AS4, Peppol's access point, MSMQ and WebDAV's far end bind through it under their own schemes, a bare `host:port` bound as it is — so none listens in the clear on a secure scheme (ADR-0033, amendment 2026-11-13; terminating TLS there is open problem 68).
+A Location is entered by its address (ADR-0064, amendment 2026-10-28): `http://` or `https://`, the scheme choosing this technology. A Send Location posts to the URL; `https://` brings TLS. It presents what it is handed in `Authorization` (`Configured::FRAMES`; ADR-0019 clause 3, amendments 2026-12-03 and 2026-12-04) as the identity's presenter says it, each presenter its mechanism's module's, handed in by the build: the Location's own secret, a password, in HTTP Basic (RFC 7617) for the address's user, `https://orders@host/in` (`Configured::OWN`); or a Party's `bearer` identity as its token (RFC 6750) or its `basic` identity for the user its value names, the first the Party declares. A bearer token is held to RFC 6750's `b64token` by `authenticate/bearer` before it goes out, never said where it is refused, as Google Cloud Storage's and Pub/Sub's are. A client certificate is not presented: a send's TLS presents none yet. A Receive Location listens at the address's authority, port 80 where it names none; `https://` would listen in TLS, which an HTTP receive does not terminate yet, so it is refused as it binds, in words naming the `http://` address to enter instead. `server::listen` is that rule for every technology riding on HTTP — AS2, AS4, Peppol's access point, MSMQ and WebDAV's far end bind through it under their own schemes, a bare `host:port` bound as it is — so none listens in the clear on a secure scheme (ADR-0033, amendment 2026-11-13; terminating TLS there is open problem 68).

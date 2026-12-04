@@ -5,11 +5,13 @@
 
 use std::io::{BufReader, Read};
 use std::net::TcpListener;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 use net::http::{Request, Response};
+use transport::admit::{Admit, Admitting, Answer, Opening};
 use transport::made::{Digested, Made};
-use transport::{Outgoing, socket};
+use transport::{Form, Outgoing, socket};
 
 /// A far end that keeps every connection it accepts and answers every
 /// request on it, HTTP/1.1 or HTTP/2 as the connection opens: how many
@@ -141,5 +143,60 @@ pub fn sent(length: u64, send: impl FnOnce(&str, Outgoing<'_>) -> transport::Res
         held,
         opens: opens.into_inner(),
         drained,
+    }
+}
+
+/// A far end's admission standing in for a signing mechanism's module,
+/// which a technology's tests never link (ADR-0068, amendment 2026-12-04):
+/// it takes the mechanism `form` names, and admits `user` where a
+/// request's `Authorization` is what `transport::stand_in::StandIn` says in
+/// `form` of `secret` — the form's name, a space and the secret — so a
+/// technology's tests prove its framing both ways, and the mechanism's own
+/// tests what it signs ([`crate::signed`]).
+#[must_use]
+pub fn admitting(form: Form, user: &str, secret: &str) -> Arc<dyn Admit> {
+    Arc::new(StandInGate {
+        form,
+        user: user.to_string(),
+        said: format!("{} {secret}", form.name),
+    })
+}
+
+/// [`admitting`]'s far end.
+#[derive(Clone)]
+struct StandInGate {
+    form: Form,
+    user: String,
+    /// What the stand-in says of the secret.
+    said: String,
+}
+
+impl Admit for StandInGate {
+    fn mechanisms(&self) -> Vec<String> {
+        vec![self.form.name.to_string()]
+    }
+
+    fn exchange(&self, mechanism: &str, _opening: &Opening<'_>) -> Option<Box<dyn Admitting>> {
+        (mechanism == self.form.name).then(|| Box::new(self.clone()) as Box<dyn Admitting>)
+    }
+}
+
+impl Admitting for StandInGate {
+    fn step(&mut self, response: &[u8]) -> Answer {
+        let signing = net::http::signing::read(response).ok();
+        let said = signing
+            .as_ref()
+            .and_then(|signing| signing.request.header_value("authorization"));
+        if said == Some(self.said.as_str()) {
+            Answer::Admitted {
+                user: self.user.clone(),
+                last: Vec::new(),
+            }
+        } else {
+            Answer::Refused(format!(
+                "the request is not signed by {}'s secret",
+                self.user
+            ))
+        }
     }
 }

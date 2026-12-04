@@ -13,9 +13,13 @@
 //!               connections a sender keeps between requests
 //! server.rs     taking one request off a connection, HTTP/2 or HTTP/1.1,
 //!               and serving one to a technology's session
+//! idempotency.rs
+//!               the header a keyed send carries its deduplication key in
 //! inbound.rs    what a Receive Location keeps between receives: its
 //!               listener, and the connections its callers keep open,
 //!               answered request after request
+//! signed.rs     a request signed by the identity a Location presents,
+//!               and a signed request admitted at a far end
 //! status.rs     the judgment of an answer's status, for the
 //!               technologies that ride on HTTP
 //! event_wire.rs
@@ -59,13 +63,15 @@
 //! Version 4 and the AWS Query API, and Azure's Shared Access Signature and
 //! the answers of a Service Bus namespace, came here on 2026-09-14 and left
 //! on the owner's ruling of 2026-09-22 for `xmip-core-transport-aws` and
-//! `xmip-core-transport-azure`, which ride on this crate.
+//! `xmip-core-transport-azure`, which ride on this crate. The signatures
+//! left those on 2026-12-04 for their mechanisms' modules
+//! (`xmip-core-authenticate-aws-sigv4`, `-azure-shared-key`, `-azure-sas`;
+//! ADR-0068): a request is signed, and a signed request admitted, through
+//! the presenting and admitting traits, here, once ([`signed`]).
 //!
 //! **Built with its `declaration` feature alone** the crate is
 //! [`declaration`].
 
-#[cfg(feature = "default")]
-pub mod basic;
 #[cfg(feature = "declaration")]
 pub mod declaration;
 #[cfg(feature = "default")]
@@ -75,9 +81,13 @@ pub mod event_wire;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
 #[cfg(feature = "default")]
+pub mod idempotency;
+#[cfg(feature = "default")]
 pub mod inbound;
 #[cfg(feature = "default")]
 pub mod server;
+#[cfg(feature = "default")]
+pub mod signed;
 #[cfg(feature = "default")]
 pub mod status;
 
@@ -93,7 +103,7 @@ use transport::listening::Listening;
 #[cfg(feature = "default")]
 use transport::loopback::{FarEnd, LOOPBACK_TIMEOUT, Loopback};
 #[cfg(feature = "default")]
-use transport::{ArrivalIdentity, Arrived, Configured, Directions, Taken, Transport};
+use transport::{ArrivalIdentity, Arrived, Configured, Directions, Form, Frame, Taken, Transport};
 
 #[cfg(feature = "default")]
 use endpoint::{Connections, Offer};
@@ -107,28 +117,8 @@ use net::{Endpoint, Schemes};
 #[cfg(feature = "default")]
 use xcore::settings::{Read, Settings};
 
-/// The header a keyed send carries its deduplication key in
-/// (draft-ietf-httpapi-idempotency-key-header).
 #[cfg(feature = "default")]
-pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
-
-/// `key` as the header's value: a Structured Field string (RFC 8941
-/// section 3.3.3), quoted, with `"` and `\` escaped. The Journey id a send
-/// is keyed by is a UUID and needs neither.
-#[cfg(feature = "default")]
-#[must_use]
-pub fn idempotency_key(key: &str) -> String {
-    let mut value = String::with_capacity(key.len() + 2);
-    value.push('"');
-    for character in key.chars() {
-        if matches!(character, '"' | '\\') {
-            value.push('\\');
-        }
-        value.push(character);
-    }
-    value.push('"');
-    value
-}
+pub use idempotency::{IDEMPOTENCY_KEY, idempotency_key};
 
 #[cfg(feature = "default")]
 #[derive(Clone)]
@@ -142,10 +132,9 @@ pub struct HttpTransport {
     connections: Connections,
     /// The listener a Receive Location keeps, and its callers' connections.
     inbound: Inbound,
-    /// The secret a Send Location names, read at each request: a password
-    /// sent as HTTP Basic authentication (RFC 7617) for the address's user
-    /// (ADR-0019, amendment 2026-10-29).
-    secret: Option<transport::Secured>,
+    /// The identity a Send Location is handed, read at each request: its
+    /// own secret, a Party's or Xmip's own (ADR-0019 clause 3).
+    presenting: Option<transport::Presenting>,
 }
 
 #[cfg(feature = "default")]
@@ -158,7 +147,7 @@ impl HttpTransport {
             h2c: false,
             connections: Connections::new(),
             inbound: Inbound::new(),
-            secret: None,
+            presenting: None,
         }
     }
 
@@ -260,6 +249,22 @@ impl Transport for HttpTransport {
 
 #[cfg(feature = "default")]
 impl HttpTransport {
+    /// The `Authorization` a send to `target` carries, its secret read now:
+    /// what the identity it is handed says, for the user the address names,
+    /// `https://orders@host/in`, on the channel `https://` protects; none
+    /// where it is handed none (ADR-0019 clause 3, amendment 2026-12-04).
+    ///
+    /// # Errors
+    /// The secret is not set, cannot be read or is no password, or its
+    /// presenter refuses it: a bearer token that is no `b64token`.
+    fn authorization(&self, endpoint: &Endpoint, target: &str) -> Result<Option<String>> {
+        let named = net::Target::under(declaration::SCHEMES, target);
+        let user = named.and_then(|named| named.user()).unwrap_or_default();
+        let channel = transport::Channel::protected_if(endpoint.secure());
+        let (presenting, framed) = (self.presenting.as_ref(), Frame::Authorization);
+        transport::presenting::said_in(presenting, framed, &user, &channel, "http")
+    }
+
     /// The one send: `outgoing` posted to `target` as it is read, never
     /// gathered, under its key where it has one.
     fn post(&self, target: &str, outgoing: &transport::Outgoing<'_>) -> Result<()> {
@@ -270,8 +275,8 @@ impl HttpTransport {
         if let Some(key) = outgoing.key() {
             request = request.header(IDEMPOTENCY_KEY, &idempotency_key(key));
         }
-        if let Some(basic) = basic::basic(self.secret.as_ref(), target)? {
-            request = request.header("Authorization", &basic);
+        if let Some(authorization) = self.authorization(&endpoint, target)? {
+            request = request.header("Authorization", &authorization);
         }
 
         // The connect is bounded as well as the reads. This was a bare
@@ -318,11 +323,18 @@ impl Configured for HttpTransport {
         Ok(transport)
     }
 
-    /// The password a Send Location's secret holds, sent with each request
-    /// as HTTP Basic for the address's user, `https://user@host/path`. A
-    /// Receive Location presents nothing: it is the one connected to.
-    fn secured_by(mut self, secret: transport::Secured) -> Result<Self> {
-        self.secret = Some(secret);
+    /// A Party's credential in `Authorization`, as its mechanism's presenter
+    /// says it; a send's TLS presents no client certificate.
+    const FRAMES: &'static [Frame] = &[Frame::Authorization];
+
+    /// The Location's own secret: a password for the address's user,
+    /// `https://user@host/path`, in HTTP Basic (RFC 7617).
+    const OWN: &'static [Form] = &[Form::new(Frame::Authorization, "Basic")];
+
+    /// What the identity a Send Location is handed says, sent with each
+    /// request; a Receive Location presents nothing.
+    fn presenting(mut self, presenting: transport::Presenting) -> Result<Self> {
+        self.presenting = Some(presenting);
         Ok(self)
     }
 
@@ -622,39 +634,77 @@ mod tests {
         assert!(!failure.retryable);
     }
 
+    /// The `Authorization` a loopback receiver saw on a send presenting
+    /// `presenting` to its address as the user `user`, unanswered.
+    fn authorization_seen(presenting: transport::Presenting, user: &str) -> Option<String> {
+        let receiver = HttpTransport::loopback();
+        let address = receiver.listening().expect("bound").expect("listens");
+        let sender = HttpTransport::loopback()
+            .presenting(presenting)
+            .expect("kept");
+        let target = format!("http://{user}@{address}/in");
+        let posting = std::thread::spawn(move || sender.send(&target, b"order"));
+        let mut arrived = receiver.receive().expect("received").remove(0);
+        let headers = arrived.take_headers();
+        drop(arrived);
+        let _ = posting.join().expect("thread");
+        headers
+            .fields()
+            .iter()
+            .find_map(|(name, value)| match value {
+                xcore::ScalarValue::Text(text) if name.eq_ignore_ascii_case("authorization") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+    }
+
+    /// The Location's own secret goes out in `Basic` for the address's
+    /// user, as its presenter says it: the encoding is the basic module's,
+    /// which its own tests hold (ADR-0068, amendment 2026-12-04).
     #[test]
-    fn a_send_presents_its_locations_password_as_basic_authentication() {
+    fn a_send_presents_its_locations_password_in_basic() {
         use transport::secured::Kept;
         let kept = std::sync::Arc::new(Kept::default());
         let password = Kept::drawn();
         kept.set("partner-x.http", xcore::SecretKind::Password, &password);
-        let receiver = HttpTransport::loopback();
-        let address = receiver
-            .listening()
-            .expect("bound")
-            .expect("listens")
-            .to_string();
-        let sender = HttpTransport::loopback()
-            .secured_by(kept.secured("partner-x.http"))
-            .expect("kept");
-        let posting = std::thread::spawn(move || {
-            sender.send(&format!("http://orders@{address}/in"), b"order")
-        });
-        let mut arrived = receiver.receive().expect("received").remove(0);
-        let headers = arrived.take_headers();
-        let pair = format!("orders:{password}");
-        let expected = format!("Basic {}", codec::base64::encode(pair.as_bytes()));
-        assert!(
-            headers.fields().iter().any(|(name, value)| {
-                name.eq_ignore_ascii_case("authorization")
-                    && *value == xcore::ScalarValue::Text(expected.clone())
-            }),
-            "no Basic authorization for orders"
+        let own = kept.presenting_in("partner-x.http", HttpTransport::OWN);
+        assert_eq!(
+            authorization_seen(own, "orders"),
+            Some(format!("Basic {password}"))
         );
-        // Not answered: the sender is told the connection closed, which
-        // this test does not ask about.
-        drop(arrived);
-        let _ = posting.join().expect("thread");
+    }
+
+    /// A Party's identity goes out in `Authorization` as its presenter
+    /// says it — a `bearer` one in `Bearer`, a `basic` one in `Basic` — and
+    /// neither secret is said (ADR-0019, clause 3, amendment 2026-12-04).
+    #[test]
+    fn a_partys_credential_is_presented_as_said_and_never_said_otherwise() {
+        use transport::secured::Kept;
+        const BEARER: &[transport::Form] = &[transport::Form::new(
+            transport::Frame::Authorization,
+            "Bearer",
+        )];
+        let kept = std::sync::Arc::new(Kept::default());
+        let token = Kept::drawn();
+        kept.set("party-x.token", xcore::SecretKind::Password, &token);
+        let presenting = kept.party("party-x", &[(BEARER, "party-x", "party-x.token")]);
+        assert!(
+            !format!("{presenting:?}").contains(&token),
+            "{presenting:?}"
+        );
+        assert_eq!(
+            authorization_seen(presenting, "orders"),
+            Some(format!("Bearer {token}"))
+        );
+
+        let password = Kept::drawn();
+        kept.set("party-x.basic", xcore::SecretKind::Password, &password);
+        let basic = (HttpTransport::OWN, "party-x-user", "party-x.basic");
+        assert_eq!(
+            authorization_seen(kept.party("party-x", &[basic]), "orders"),
+            Some(format!("Basic {password}"))
+        );
     }
 
     #[test]

@@ -154,7 +154,7 @@ impl Sender {
 }
 
 /// What a listener entered with a secure scheme is refused with: no
-/// Receive Location riding on HTTP terminates TLS yet (open problem 61).
+/// Receive Location riding on HTTP terminates TLS yet (open problem 68).
 pub const NOT_TERMINATED: &str = "asks for TLS, which a Receive Location riding on HTTP does \
                                   not terminate yet, and is refused rather than served \
                                   without it";

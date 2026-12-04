@@ -124,10 +124,12 @@ impl Webhook {
         })
     }
 
-    /// Present `token` as `Authorization: Bearer`.
+    /// Present `authorization` in `Authorization`, as the identity's
+    /// presenter said it — `Bearer <token>`, held to RFC 6750's `b64token`
+    /// by `authenticate/bearer` — and as it is.
     #[must_use]
-    pub fn presenting_bearer(mut self, token: &str) -> Self {
-        self.authorization = Some(format!("Bearer {token}"));
+    pub fn authorized(mut self, authorization: impl Into<String>) -> Self {
+        self.authorization = Some(authorization.into());
         self
     }
 
@@ -257,7 +259,7 @@ mod tests {
         };
         let webhook = Webhook::new("http://127.0.0.1:1/hooks/events?code=1")
             .expect("a URL")
-            .presenting_bearer("t0ken");
+            .authorized("Bearer t0ken");
         let request = webhook.request(&carried);
         assert_eq!(request.method, "POST");
         assert_eq!(request.path, "/hooks/events?code=1");
